@@ -1,0 +1,147 @@
+# 🎰 Kinomat — [@KinomatUzBot](https://t.me/KinomatUzBot)
+
+*Kodni tashla — kinoni ol!*
+
+Foydalanuvchi kino kodini yuboradi va bot kinoni darhol jo'natadi. Kinolar yopiq ombor kanaldan olinadi. Kirish kredit tizimi bilan boshqariladi: homiy kanallarga majburiy obuna va do'st taklif qilish orqali kredit yig'iladi.
+
+**Texnologiyalar:** Python 3.11+, aiogram 3, SQLite (aiosqlite).
+
+---
+
+## 1. Tayyorgarlik (bir marta)
+
+1. **Bot yaratish.** @BotFather → `/newbot` → **tokenni** saqlab qo'ying.
+2. **Ombor kanal.** Yangi **yopiq kanal** oching (masalan, «Kino ombor») va botni unga **admin** qilib qo'shing.
+3. **Zaxira kanal** (ixtiyoriy, lekin tavsiya qilinadi). Yana bitta yopiq kanal oching va botni u yerga ham admin qiling.
+4. **Reklama kanali.** Ochiq kanalingizga botni «post joylash» huquqi bilan admin qiling.
+5. **Kanal ID sini bilish.** Botni ishga tushiring (3-bo'lim), kanaldan istalgan postni botga **forward** qiling. Bot kanal ID sini yozib beradi (bu faqat admin uchun ishlaydi).
+
+## 2. Sozlash
+
+`.env.example` faylidan nusxa olib, `.env` deb nomlang va to'ldiring:
+
+```
+BOT_TOKEN=...                       # BotFather bergan token
+SUPER_ADMIN_ID=123456789            # bosh admin (sizning Telegram ID ingiz)
+STORAGE_CHANNEL_ID=-100...          # ombor kanal
+BACKUP_CHANNEL_ID=-100...           # zaxira kanal (bo'sh qoldirish mumkin)
+DB_PATH=data/bot.db
+```
+
+> Birinchi marta ishga tushirishda `STORAGE_CHANNEL_ID` ni hali bilmasangiz, vaqtincha `-1` yozing. Ishga tushirib, ombor kanaldan postni botga forward qiling, chiqqan ID ni `.env` ga yozing va botni qayta ishga tushiring.
+
+## 3. Ishga tushirish
+
+```powershell
+python -m venv .venv
+.venv\Scripts\pip install -r requirements.txt
+.venv\Scripts\python -m bot
+```
+
+Linux serverda: `.venv/bin/python -m bot`. 24/7 ishlashi uchun `systemd` yoki `pm2` dan foydalaning (pastda namuna bor).
+
+---
+
+## 4. Kino qo'shish (ombor kanalda)
+
+| Nima qilasiz | Natija |
+|---|---|
+| Video yoki fayl yuborasiz, izohning **birinchi qatori — kino nomi** | Bot kanalga «✅ Kod: 125» deb javob yozadi va havola beradi |
+| Rasm (poster) yuborasiz, izoh `#serial Serial nomi` bilan boshlanadi | Serial yaratiladi va kod beriladi |
+| Serial postiga (yoki uning istalgan qismiga) **reply qilib** video yuborasiz | Keyingi qism qo'shiladi (1, 2, 3…) |
+| Post izohini tahrirlaysiz | Botdagi nom va izoh ham yangilanadi |
+
+- Kinolarni **bittadan** yuboring (albom qilib emas).
+- Bot `file_id` ni saqlaydi, shuning uchun 2 GB gacha bo'lgan kinolar ham yuboriladi.
+- Bot qo'shilishidan **oldin** yuborilgan postlarni bot ko'rmaydi. Ularni qayta yuborish kerak.
+
+## 5. Kredit qoidalari
+
+Qiymatlarning hammasini ⚙️ Sozlamalardan o'zgartirish mumkin.
+
+| Qoida | Standart |
+|---|---|
+| Yangi foydalanuvchi | 1 kredit |
+| Kino | 1 kredit |
+| Serial (barcha qismlar) | 2 kredit |
+| Bir marta ochilgan kino yoki serial | keyin bepul |
+| Homiy kanalga obuna | +2 kredit (har bir kanal bitta odamga faqat **1 marta** kredit beradi) |
+| Do'st taklif qilish | taklif qilgan odamga +3, do'stga +1 bonus |
+
+**Kredit tugaganda:**
+1. Foydalanuvchi hali kredit olmagan homiy kanal bo'lsa, obuna so'raladi.
+2. Bunday kanal qolmagan bo'lsa, do'st taklif qilish taklif etiladi.
+
+**Do'st qachon hisobga olinadi?** Do'st botga yangi kirgan bo'lishi va **birinchi homiy kanalga obuna bo'lishi** kerak. Bu soxta akkauntlardan himoya qiladi. Agar botda umuman homiy kanal bo'lmasa, do'st birinchi kinoni olganda hisobga olinadi.
+
+**Kanal turlari:**
+- 🔒 **Qat'iy.** Foydalanuvchi kanaldan chiqib ketsa, qayta obuna bo'lmaguncha kino olmaydi. Qayta obuna yangi kredit bermaydi.
+- 🔓 **Oddiy.** Chiqib ketsa ham kino beriladi.
+- Kanal maqsadiga (masalan, 1000 obunachi) yetganda yoki muddati tugaganda u avtomatik o'chadi va bosh adminga xabar keladi.
+
+**Yopiq homiy kanal.** Kanal qo'shayotganda «So'rov bilan qo'shiladigan havola»ni tanlasangiz, qo'shilish so'rovini yuborgan foydalanuvchi obuna bo'lgan deb hisoblanadi.
+
+> ⚠️ Har bir homiy kanalda bot **admin** bo'lishi shart, aks holda obunani tekshirib bo'lmaydi. Bot tekshira olmasa, foydalanuvchini to'xtatmaydi va xatoni logga yozadi.
+
+## 6. Admin panel: `/admin`
+
+| Bo'lim | Imkoniyatlar |
+|---|---|
+| 📊 Statistika | Foydalanuvchilar (jami, bugun, faol), ko'rishlar, obunalar, referallar, TOP-10 kinolar |
+| 🎬 Kinolar | Ro'yxat, kod bo'yicha topish, ko'rish, nom va izohni o'zgartirish, yashirish, o'chirish, serialning oxirgi qismini o'chirish, **📣 reklama posti** |
+| 📢 Homiy kanallar | Qo'shish (havolani avtomatik yaratish bilan), qat'iy yoki oddiy, maqsad 🎯, muddat ⏳, yoqish va o'chirish |
+| ✉️ Xabar yuborish | Har qanday xabar, oldindan ko'rish, oxirida hisobot (yetkazildi, bloklangan) |
+| ⚙️ Sozlamalar | Kredit qiymatlari, har bosqichdagi kanallar soni, reklama kanali |
+| 🚫 Foydalanuvchilar | ID bo'yicha topish, kredit qo'shish yoki ayirish, bloklash |
+| 👥 Adminlar | **Faqat bosh admin uchun:** admin qo'shish va olib tashlash |
+| 📜 Jurnal | Adminlarning oxirgi harakatlari |
+
+`/cancel` buyrug'i istalgan amalni bekor qiladi.
+
+**Reklama posti:** 🎬 Kinolar → kinoni tanlang → 📣 Reklama posti → rasm yoki video yuboring → matnni kiriting → «Kanalga joylash». Post ostida «▶️ Kinoni ko'rish» tugmasi bo'ladi. Uni bosgan odamga bot kinoni darhol yuboradi.
+
+## 7. Testlar
+
+```powershell
+.venv\Scripts\python tests\test_flow.py      # kredit, obuna, referal mantig'i
+.venv\Scripts\python tests\test_routing.py   # handlerlar (soxta Telegram yangilanishlari bilan)
+```
+
+## 8. Serverda doimiy ishlatish (Linux, systemd)
+
+`/etc/systemd/system/kinobot.service`:
+```ini
+[Unit]
+Description=Kino bot
+After=network.target
+
+[Service]
+WorkingDirectory=/opt/kino-bot
+ExecStart=/opt/kino-bot/.venv/bin/python -m bot
+Restart=always
+
+[Install]
+WantedBy=multi-user.target
+```
+Keyin: `sudo systemctl enable --now kinobot`
+
+**Zaxira nusxa:** `data/bot.db` faylini muntazam nusxalab turing. Unda barcha kodlar, foydalanuvchilar va kreditlar saqlanadi.
+
+## Tuzilma
+
+```
+bot/
+  __main__.py          ishga tushirish
+  config.py            .env sozlamalari
+  db.py                baza (jadvallar, so'rovlar)
+  services/access.py   kredit, obuna, referal, yetkazish mantig'i
+  handlers/
+    user.py            foydalanuvchi: /start, kod, qidiruv, seriallar
+    storage.py         ombor kanal: kino va serial qo'shish
+    channel_events.py  qo'shilish so'rovlari va kanaldan chiqish
+    admin/             admin panel bo'limlari
+  middlewares.py       ro'yxatga olish, ban, anti-spam
+  texts.py             foydalanuvchiga ko'rinadigan matnlar
+  keyboards.py         tugmalar
+tests/
+```
