@@ -137,6 +137,23 @@ Keyin: `sudo systemctl enable --now kinobot`
 
 **Zaxira nusxa:** `data/bot.db` faylini muntazam nusxalab turing. Unda barcha kodlar, foydalanuvchilar va kreditlar saqlanadi.
 
+## 9. Render'da bepul ishlatish (PostgreSQL bilan)
+
+Render'ning bepul Web Service'i 15 daqiqa so'rov kelmasa uxlab qoladi va fayllarni saqlamaydi. Shuning uchun:
+- **baza tashqi PostgreSQL'da** turadi (masalan, [Neon](https://neon.tech) bepul tarifi);
+- bot `PORT` da kichik HTTP server ochadi va **har 5 daqiqada o'z manziliga so'rov yuborib** turadi (`RENDER_EXTERNAL_URL` ni Render o'zi beradi), shuning uchun uxlamaydi.
+
+1. **Neon:** loyiha yarating va **Connection string** ni nusxalang (`postgresql://...?sslmode=require`).
+2. **Eski ma'lumotlarni ko'chirish** (ixtiyoriy). Lokal `.env` ga `DATABASE_URL=...` yozib, kompyuterda bir marta ishga tushiring:
+   ```powershell
+   .venv\Scripts\python -m bot.migrate data\bot.db
+   ```
+3. **Render:** New → **Blueprint** → shu repo. `render.yaml` hamma narsani sozlaydi. So'ralganda `BOT_TOKEN`, `SUPER_ADMIN_ID`, `STORAGE_CHANNEL_ID`, `BACKUP_CHANNEL_ID` (bo'sh bo'lishi mumkin) va `DATABASE_URL` ni kiriting.
+4. Deploy tugagach, **kompyuterdagi botni o'chiring**: bitta token bilan ikki nusxa bir vaqtda ishlay olmaydi.
+5. Qo'shimcha kafolat uchun (ixtiyoriy) [UptimeRobot](https://uptimerobot.com) yoki [cron-job.org](https://cron-job.org) da `https://<servis>.onrender.com/health` manzilini har 5 daqiqada tekshiradigan monitor qo'shing.
+
+Testlarni Postgres'da yurgizish: `TEST_DATABASE_URL=postgresql://...` (diqqat: u bazadagi barcha jadvallar o'chiriladi, faqat alohida test bazasi bering).
+
 ## Tuzilma
 
 ```

@@ -18,6 +18,7 @@ from aiogram.types import Chat, Message, Update, User  # noqa: E402
 from bot import runtime  # noqa: E402
 from bot.config import Config  # noqa: E402
 from bot.db import db  # noqa: E402
+from tests._dbtarget import connect_test_db  # noqa: E402
 from bot.handlers import admin, channel_events, storage, user  # noqa: E402
 from bot.middlewares import ThrottleMiddleware, UserMiddleware  # noqa: E402
 
@@ -63,7 +64,7 @@ def check(cond, name, bot=None):
 async def main():
     runtime.config = Config("1:x", SUPER, STORE, None, ":memory:")
     runtime.bot_username = "test_bot"
-    await db.connect(":memory:")
+    print("Baza:", await connect_test_db())
     await db.set_setting("credit_mode", "1")
     bot = FakeBot("123:abc", default=DefaultBotProperties(parse_mode="HTML"))
     bot.calls = []

@@ -1,11 +1,23 @@
-"""SQLite bazasi bilan ishlash. Barcha vaqtlar UTC, 'YYYY-MM-DD HH:MM:SS' ko'rinishida."""
+"""Baza bilan ishlash: SQLite (lokal, testlar) yoki PostgreSQL (server, DATABASE_URL).
+
+SQL bir marta SQLite uslubida yoziladi. Postgres uchun kichik adapter tarjima qiladi:
+`?` -> `$1`, `INSERT OR IGNORE` -> `ON CONFLICT DO NOTHING`, INTEGER -> BIGINT,
+`datetime('now', ...)` esa Postgres'da yaratilgan shu nomli funksiya orqali ishlaydi.
+Barcha vaqtlar UTC, 'YYYY-MM-DD HH:MM:SS' matn ko'rinishida.
+"""
 from __future__ import annotations
 
+import asyncio
+import functools
+import logging
 import os
 import re
+from datetime import datetime, timedelta, timezone
 from typing import Any
 
 import aiosqlite
+
+log = logging.getLogger(__name__)
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS users (
@@ -135,6 +147,40 @@ LIVE = (
     " AND (c.target IS NULL OR c.joined_count < c.target)"
 )
 
+# Postgres'da SQLite'ning datetime('now'[, modifikator]) funksiyasi o'rnini bosadi
+PG_FUNCTIONS = """
+CREATE OR REPLACE FUNCTION datetime(t text, m text DEFAULT NULL) RETURNS text
+LANGUAGE sql STABLE AS $f$
+  SELECT to_char(
+    CASE WHEN m = 'start of day' THEN date_trunc('day', now() AT TIME ZONE 'UTC')
+         ELSE (now() AT TIME ZONE 'UTC') + COALESCE(m, '0 seconds')::interval END,
+    'YYYY-MM-DD HH24:MI:SS')
+$f$;
+"""
+
+
+def _pg_schema(schema: str) -> str:
+    schema = schema.replace("INTEGER PRIMARY KEY AUTOINCREMENT", "BIGSERIAL PRIMARY KEY")
+    return re.sub(r"\bINTEGER\b", "BIGINT", schema)   # Telegram ID'lar 32 bitga sig'maydi
+
+
+@functools.lru_cache(maxsize=512)
+def _pg_sql(sql: str) -> str:
+    if "INSERT OR IGNORE INTO" in sql:
+        sql = sql.replace("INSERT OR IGNORE INTO", "INSERT INTO") + " ON CONFLICT DO NOTHING"
+    parts = sql.split("?")
+    return parts[0] + "".join(f"${i}{p}" for i, p in enumerate(parts[1:], 1))
+
+
+def _utc_after(days: int) -> str:
+    return (datetime.now(timezone.utc) + timedelta(days=days)).strftime("%Y-%m-%d %H:%M:%S")
+
+
+class _Result:
+    def __init__(self, rowcount: int) -> None:
+        self.rowcount = rowcount
+
+
 _APOS = re.compile(r"[ʻʼ’‘`´']")
 
 
@@ -147,44 +193,87 @@ def normalize(text: str) -> str:
 class Database:
     def __init__(self) -> None:
         self.conn: aiosqlite.Connection | None = None
+        self.pg = None  # asyncpg.Pool (Postgres rejimida)
 
     # ---------- umumiy ----------
-    async def connect(self, path: str) -> None:
-        if os.path.dirname(path):
-            os.makedirs(os.path.dirname(path), exist_ok=True)
-        self.conn = await aiosqlite.connect(path, isolation_level=None)
-        self.conn.row_factory = aiosqlite.Row
-        await self.conn.execute("PRAGMA foreign_keys = ON")
-        await self.conn.execute("PRAGMA journal_mode = WAL")
-        await self.conn.executescript(SCHEMA)
+    async def connect(self, target: str) -> None:
+        """target: SQLite fayl yo'li, ':memory:' yoki postgres://... manzil."""
+        if target.startswith(("postgres://", "postgresql://")):
+            import asyncpg
+            self.pg = await asyncpg.create_pool(
+                target, min_size=1, max_size=5, command_timeout=30,
+                statement_cache_size=0,               # pooler (pgbouncer) bilan mos
+                max_inactive_connection_lifetime=60,  # bepul baza uxlab qolsa ulanish yangilanadi
+            )
+            async with self.pg.acquire() as con:
+                await con.execute(PG_FUNCTIONS)
+                await con.execute(_pg_schema(SCHEMA))
+        else:
+            if os.path.dirname(target):
+                os.makedirs(os.path.dirname(target), exist_ok=True)
+            self.conn = await aiosqlite.connect(target, isolation_level=None)
+            self.conn.row_factory = aiosqlite.Row
+            await self.conn.execute("PRAGMA foreign_keys = ON")
+            await self.conn.execute("PRAGMA journal_mode = WAL")
+            await self.conn.executescript(SCHEMA)
         for key, (value, _) in DEFAULT_SETTINGS.items():
-            await self.conn.execute(
+            await self.execute(
                 "INSERT OR IGNORE INTO settings(key, value) VALUES (?, ?)", (key, value)
             )
         # Avtomatik kod hisoblagichi (admin kodni qo'lda o'zgartirsa ham ketma-ketlik buzilmaydi)
-        await self.conn.execute(
+        await self.execute(
             "INSERT OR IGNORE INTO settings(key, value)"
-            " SELECT 'code_seq', COALESCE(MAX(code), 100) FROM contents"
+            " SELECT 'code_seq', CAST(COALESCE(MAX(code), 100) AS TEXT) FROM contents"
         )
 
     async def close(self) -> None:
         if self.conn:
             await self.conn.close()
+            self.conn = None
+        if self.pg:
+            await self.pg.close()
+            self.pg = None
 
-    async def execute(self, sql: str, params: tuple = ()) -> aiosqlite.Cursor:
-        return await self.conn.execute(sql, params)
+    async def _pg_call(self, method: str, sql: str, params: tuple) -> Any:
+        import asyncpg
+        args = [int(p) if isinstance(p, bool) else p for p in params]
+        for attempt in range(3):
+            try:
+                return await getattr(self.pg, method)(_pg_sql(sql), *args)
+            except (asyncpg.PostgresConnectionError, asyncpg.InterfaceError,
+                    ConnectionError, OSError, asyncio.TimeoutError) as e:
+                # Bepul Postgres uxlab qolganda ulanish uziladi — qayta urinib ko'ramiz
+                if attempt == 2:
+                    raise
+                log.warning("Bazaga ulanish uzildi (%s), qayta urinilmoqda...", e)
+                await asyncio.sleep(1 + attempt * 2)
+
+    async def execute(self, sql: str, params: tuple = ()) -> _Result:
+        if self.pg:
+            status = await self._pg_call("execute", sql, params)
+            last = status.split()[-1] if status else "0"
+            return _Result(int(last) if last.isdigit() else 0)
+        cur = await self.conn.execute(sql, params)
+        return _Result(cur.rowcount)
 
     async def fetchone(self, sql: str, params: tuple = ()) -> dict[str, Any] | None:
+        if self.pg:
+            row = await self._pg_call("fetchrow", sql, params)
+            return dict(row) if row else None
         async with self.conn.execute(sql, params) as cur:
             row = await cur.fetchone()
         return dict(row) if row else None
 
     async def fetchall(self, sql: str, params: tuple = ()) -> list[dict[str, Any]]:
+        if self.pg:
+            return [dict(r) for r in await self._pg_call("fetch", sql, params)]
         async with self.conn.execute(sql, params) as cur:
             rows = await cur.fetchall()
         return [dict(r) for r in rows]
 
     async def scalar(self, sql: str, params: tuple = ()) -> Any:
+        if self.pg:
+            return await self._pg_call("fetchval", sql, params)
         async with self.conn.execute(sql, params) as cur:
             row = await cur.fetchone()
         return row[0] if row else None
@@ -233,7 +322,8 @@ class Database:
 
     async def add_credits(self, user_id: int, amount: int) -> int:
         await self.execute(
-            "UPDATE users SET credits = MAX(0, credits + ?) WHERE id = ?", (amount, user_id)
+            "UPDATE users SET credits = CASE WHEN credits + ? < 0 THEN 0 ELSE credits + ? END"
+            " WHERE id = ?", (amount, amount, user_id)
         )
         return await self.scalar("SELECT credits FROM users WHERE id = ?", (user_id,)) or 0
 
@@ -262,7 +352,8 @@ class Database:
 
     async def referral_counts(self, user_id: int) -> tuple[int, int]:
         row = await self.fetchone(
-            "SELECT SUM(ref_status = 'confirmed') AS ok, SUM(ref_status = 'pending') AS wait"
+            "SELECT SUM(CASE WHEN ref_status = 'confirmed' THEN 1 ELSE 0 END) AS ok,"
+            " SUM(CASE WHEN ref_status = 'pending' THEN 1 ELSE 0 END) AS wait"
             " FROM users WHERE referred_by = ?",
             (user_id,),
         )
@@ -444,15 +535,14 @@ class Database:
         target: int | None,
         days: int | None,
     ) -> None:
-        expires = f"+{days} days" if days else None
+        expires = _utc_after(days) if days else None
         await self.execute(
             "INSERT INTO channels(chat_id, title, invite_link, is_strict, target, expires_at)"
-            " VALUES (?, ?, ?, ?, ?, CASE WHEN ? IS NULL THEN NULL"
-            " ELSE datetime('now', ?) END)"
+            " VALUES (?, ?, ?, ?, ?, ?)"
             " ON CONFLICT(chat_id) DO UPDATE SET title = excluded.title,"
             " invite_link = excluded.invite_link, is_strict = excluded.is_strict,"
             " target = excluded.target, expires_at = excluded.expires_at, is_active = 1",
-            (chat_id, title, invite_link, int(is_strict), target, expires, expires),
+            (chat_id, title, invite_link, int(is_strict), target, expires),
         )
 
     async def get_channel(self, channel_id: int) -> dict | None:
@@ -511,8 +601,7 @@ class Database:
     async def set_channel_days(self, channel_id: int, days: int | None) -> None:
         if days:
             await self.execute(
-                "UPDATE channels SET expires_at = datetime('now', ?) WHERE id = ?",
-                (f"+{days} days", channel_id),
+                "UPDATE channels SET expires_at = ? WHERE id = ?", (_utc_after(days), channel_id)
             )
         else:
             await self.execute("UPDATE channels SET expires_at = NULL WHERE id = ?", (channel_id,))
@@ -587,7 +676,7 @@ class Database:
         return {
             "users": await q("SELECT COUNT(*) FROM users"),
             "users_today": await q(
-                "SELECT COUNT(*) FROM users WHERE created_at >= date('now')"),
+                "SELECT COUNT(*) FROM users WHERE created_at >= datetime('now', 'start of day')"),
             "active_1d": await q(
                 "SELECT COUNT(*) FROM users WHERE last_active >= datetime('now', '-1 day')"),
             "active_7d": await q(
@@ -598,12 +687,12 @@ class Database:
             "episodes": await q("SELECT COUNT(*) FROM episodes"),
             "views_total": await q("SELECT COUNT(*) FROM deliveries"),
             "views_today": await q(
-                "SELECT COUNT(*) FROM deliveries WHERE created_at >= date('now')"),
+                "SELECT COUNT(*) FROM deliveries WHERE created_at >= datetime('now', 'start of day')"),
             "refs_ok": await q("SELECT COUNT(*) FROM users WHERE ref_status = 'confirmed'"),
             "refs_wait": await q("SELECT COUNT(*) FROM users WHERE ref_status = 'pending'"),
             "subs_total": await q("SELECT COUNT(*) FROM user_channels"),
             "subs_today": await q(
-                "SELECT COUNT(*) FROM user_channels WHERE created_at >= date('now')"),
+                "SELECT COUNT(*) FROM user_channels WHERE created_at >= datetime('now', 'start of day')"),
         }
 
     async def top_contents(self, limit: int = 10) -> list[dict]:

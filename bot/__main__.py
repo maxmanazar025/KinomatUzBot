@@ -14,6 +14,7 @@ from . import runtime
 from .config import load_config
 from .db import db
 from .handlers import admin, channel_events, storage, user
+from .keepalive import self_ping, start_http_server
 from .middlewares import ThrottleMiddleware, UserMiddleware
 from .services.access import notify_finished_channels
 
@@ -53,7 +54,9 @@ async def main() -> None:
     )
     config = load_config()
     runtime.config = config
-    await db.connect(config.db_path)
+    http = await start_http_server()   # Render bepul tarifi uchun (PORT bo'lsa)
+    await db.connect(config.db_target)
+    log.info("Baza: %s", "PostgreSQL" if config.database_url else config.db_path)
 
     bot = Bot(config.bot_token, default=DefaultBotProperties(
         parse_mode=ParseMode.HTML, link_preview_is_disabled=True))
@@ -76,11 +79,15 @@ async def main() -> None:
 
     await setup_commands(bot)
     watcher = asyncio.create_task(channel_watcher(bot))
+    pinger = asyncio.create_task(self_ping())
     try:
         await bot.delete_webhook(drop_pending_updates=False)
         await dp.start_polling(bot, allowed_updates=dp.resolve_used_update_types())
     finally:
         watcher.cancel()
+        pinger.cancel()
+        if http:
+            await http.cleanup()
         await db.close()
         await bot.session.close()
 

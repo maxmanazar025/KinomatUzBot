@@ -14,6 +14,7 @@ from aiogram.enums import ChatMemberStatus  # noqa: E402
 from bot import runtime  # noqa: E402
 from bot.config import Config  # noqa: E402
 from bot.db import db  # noqa: E402
+from tests._dbtarget import connect_test_db  # noqa: E402
 from bot.services import access  # noqa: E402
 
 A, B, C = 1001, 1002, 1003          # foydalanuvchilar
@@ -62,7 +63,7 @@ async def credits(uid):
 async def main():
     runtime.config = Config("x", 999, -1, None, ":memory:")
     runtime.bot_username = "test_bot"
-    await db.connect(":memory:")
+    print("Baza:", await connect_test_db())
     await db.set_setting("credit_mode", "1")   # 1–14: to'liq kredit tizimi
     bot = FakeBot()
 
