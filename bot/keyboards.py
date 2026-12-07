@@ -10,11 +10,12 @@ from .runtime import deep_link
 EPISODES_PER_PAGE = 20
 
 
-def main_menu() -> ReplyKeyboardMarkup:
+def main_menu(credit_mode: bool = True) -> ReplyKeyboardMarkup:
     kb = ReplyKeyboardBuilder()
     kb.button(text=texts.BTN_SEARCH)
-    kb.button(text=texts.BTN_BALANCE)
-    kb.button(text=texts.BTN_INVITE)
+    if credit_mode:
+        kb.button(text=texts.BTN_BALANCE)
+        kb.button(text=texts.BTN_INVITE)
     kb.button(text=texts.BTN_HELP)
     kb.adjust(2, 2)
     return kb.as_markup(resize_keyboard=True, input_field_placeholder="Kino kodi yoki nomi...")

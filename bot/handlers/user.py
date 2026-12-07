@@ -38,7 +38,8 @@ async def cmd_start(
     arg = (command.args or "").strip()
     bonus_text = ""
 
-    if arg.startswith("ref_") and is_new_user:
+    credit_mode = await db.credit_mode()
+    if arg.startswith("ref_") and is_new_user and credit_mode:
         try:
             referrer_id = int(arg[4:])
         except ValueError:
@@ -50,11 +51,10 @@ async def cmd_start(
                 bonus_text = texts.WELCOME_REF_BONUS.format(bonus=bonus)
 
     user = await db.get_user(user_id)
-    await message.answer(
-        texts.WELCOME.format(name=html.escape(message.from_user.first_name or ""),
-                             credits=user["credits"]) + bonus_text,
-        reply_markup=keyboards.main_menu(),
-    )
+    name = html.escape(message.from_user.first_name or "")
+    welcome = (texts.WELCOME.format(name=name, credits=user["credits"]) + bonus_text
+               if credit_mode else texts.WELCOME_FREE.format(name=name))
+    await message.answer(welcome, reply_markup=keyboards.main_menu(credit_mode))
     if arg.isdigit():
         await _send_by_code(bot, user_id, int(arg))
 
@@ -63,6 +63,9 @@ async def cmd_start(
 @router.message(Command("help"))
 @router.message(F.text == texts.BTN_HELP)
 async def cmd_help(message: Message) -> None:
+    if not await db.credit_mode():
+        await message.answer(texts.HELP_FREE, reply_markup=keyboards.main_menu(False))
+        return
     await message.answer(texts.HELP.format(
         movie=await db.get_int("movie_price"),
         serial=await db.get_int("serial_price"),
@@ -74,7 +77,10 @@ async def cmd_help(message: Message) -> None:
 
 @router.message(F.text == texts.BTN_BALANCE)
 async def cmd_balance(message: Message) -> None:
-    user = await db.get_user(message.from_user.id)
+    if not await db.credit_mode():  # eski menyudagi tugma: yangi menyuni beramiz
+        await message.answer(texts.HELP_FREE, reply_markup=keyboards.main_menu(False))
+        return
+    user =await db.get_user(message.from_user.id)
     ok, wait = await db.referral_counts(message.from_user.id)
     reward = await db.get_int("referral_reward")
     await message.answer(texts.BALANCE.format(
@@ -85,6 +91,9 @@ async def cmd_balance(message: Message) -> None:
 
 @router.message(F.text == texts.BTN_INVITE)
 async def cmd_invite(message: Message) -> None:
+    if not await db.credit_mode():
+        await message.answer(texts.HELP_FREE, reply_markup=keyboards.main_menu(False))
+        return
     uid = message.from_user.id
     await message.answer(
         texts.INVITE.format(
@@ -186,7 +195,9 @@ async def cb_check_sub(call: CallbackQuery, bot: Bot) -> None:
     except TelegramBadRequest:
         pass
     if status == "ok" and added:
-        await bot.send_message(call.from_user.id, texts.SUB_OK.format(step=added, credits=credits))
+        text = (texts.SUB_OK.format(step=added, credits=credits) if await db.credit_mode()
+                else texts.SUB_OK_FREE)
+        await bot.send_message(call.from_user.id, text)
     await _retry_pending(bot, call.from_user.id, int(cid), int(ep))
 
 

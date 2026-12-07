@@ -20,16 +20,32 @@ router = Router(name="admin_panel")
 
 
 # ---------------------------------------------------------------- bosh menyu
+async def home_view(user_id: int) -> tuple[str, object]:
+    free = await db.admin_free(user_id)
+    return home_text(user_id, free), home_kb(user_id, free)
+
+
 @router.message(Command("admin"))
 async def cmd_admin(message: Message, state: FSMContext) -> None:
     await state.clear()
-    await message.answer(home_text(message.from_user.id), reply_markup=home_kb(message.from_user.id))
+    text, markup = await home_view(message.from_user.id)
+    await message.answer(text, reply_markup=markup)
 
 
 @router.message(Command("cancel"))
 async def cmd_cancel(message: Message, state: FSMContext) -> None:
     await state.clear()
-    await message.answer(home_text(message.from_user.id), reply_markup=home_kb(message.from_user.id))
+    text, markup = await home_view(message.from_user.id)
+    await message.answer(text, reply_markup=markup)
+
+
+@router.callback_query(F.data == "a:free")
+async def cb_free(call: CallbackQuery) -> None:
+    uid = call.from_user.id
+    free = not await db.admin_free(uid)
+    await db.set_admin_free(uid, free)
+    await call.answer("🆓 Kredit siz uchun o'chirildi" if free else "🎟 Kredit siz uchun yoqildi")
+    await show(call, *(await home_view(uid)))
 
 
 @router.message(StateFilter(None), F.forward_origin.chat)
@@ -43,7 +59,7 @@ async def on_forward_id(message: Message) -> None:
 async def cb_home(call: CallbackQuery, state: FSMContext) -> None:
     await state.clear()
     await call.answer()
-    await show(call, home_text(call.from_user.id), home_kb(call.from_user.id))
+    await show(call, *(await home_view(call.from_user.id)))
 
 
 # ---------------------------------------------------------------- statistika
@@ -96,6 +112,16 @@ async def settings_view() -> tuple[str, object]:
     lines = ["⚙️ <b>Sozlamalar</b>\n"]
     rows = []
     for key, (_, desc) in DEFAULT_SETTINGS.items():
+        if key == "credit_mode":
+            on = await db.credit_mode()
+            lines.append(
+                f"• {desc}: <b>{'✅ yoqilgan' if on else '❌ o‘chiq'}</b>\n"
+                + ("   <i>Narxlar, balans va referal ishlaydi.</i>" if on else
+                   "   <i>1-kino bepul, keyin har kino uchun 1 ta yangi kanal, "
+                   "kanallar tugasa bepul. Quyidagi kredit sozlamalari ishlatilmaydi.</i>")
+            )
+            rows.append([btn("🔁 Kredit tizimini " + ("o'chirish" if on else "yoqish"), "as:credit_mode")])
+            continue
         value = await db.get_setting(key) or "—"
         lines.append(f"• {desc}: <b>{html.escape(value)}</b>")
         rows.append([btn(f"✏️ {desc[:40]}", f"as:{key}")])
@@ -115,6 +141,13 @@ async def cb_setting_edit(call: CallbackQuery, state: FSMContext) -> None:
     key = call.data[3:]
     if key not in DEFAULT_SETTINGS:
         await call.answer()
+        return
+    if key == "credit_mode":
+        value = "0" if await db.credit_mode() else "1"
+        await db.set_setting(key, value)
+        await db.log_admin(call.from_user.id, f"kredit tizimi {'yoqildi' if value == '1' else 'o‘chirildi'}")
+        await call.answer("✅ Kredit tizimi " + ("yoqildi" if value == "1" else "o'chirildi"))
+        await show(call, *(await settings_view()))
         return
     await state.set_state(SettingSG.value)
     await state.update_data(key=key)
@@ -207,8 +240,8 @@ async def cb_users(call: CallbackQuery, state: FSMContext) -> None:
 
 @router.message(UserSG.find)
 async def on_user_find(message: Message, state: FSMContext) -> None:
-    uid = parse_int(message.text)
-    card = await user_card(uid) if uid else None
+    uid = parse_int(message.text, max_digits=15)
+    card =await user_card(uid) if uid else None
     if not card:
         await message.answer("😕 Bunday foydalanuvchi topilmadi. Boshqa ID yuboring:",
                              reply_markup=CANCEL_KB)
@@ -297,7 +330,7 @@ async def cb_admin_add(call: CallbackQuery, state: FSMContext) -> None:
 
 @router.message(AdminSG.add, IsSuper())
 async def on_admin_add(message: Message, state: FSMContext, bot: Bot) -> None:
-    uid = parse_int(message.text)
+    uid = parse_int(message.text, max_digits=15)
     if not uid:
         await message.answer("⚠️ ID raqam bo'lishi kerak.", reply_markup=CANCEL_KB)
         return

@@ -26,6 +26,35 @@ _lock = asyncio.Lock()
 SERIAL_TAG = re.compile(r"#serial\b", re.IGNORECASE)
 FILE_TYPES = {"video", "document", "animation"}
 
+# Nomdan olib tashlanadigan "axlat": sayt manzillari, @username, sifat belgisi
+_SITE = r"(?:https?://)?(?:www\.)?[\w-]+\.(?:net|com|org|uz|ru|tv|me|io|cc|xyz|club|site|online)\b\S*"
+_JUNK = [
+    re.compile(rf"[(\[]\s*(?:{_SITE}|@\w+)\s*[)\]]", re.IGNORECASE),   # (uzmedia.net) [@kanal]
+    re.compile(_SITE, re.IGNORECASE),
+    re.compile(r"@\w{3,}"),
+    re.compile(r"\b(?:240|360|480|540|720|1080|1440|2160)p\b", re.IGNORECASE),
+    re.compile(r"\b(?:HD|FHD|UHD|4K|HDRip|WEB-?DL|WEBRip|BDRip|DVDRip|x264|x265|HEVC)\b",
+               re.IGNORECASE),
+]
+_LABEL = re.compile(r"^(?:kino\s+nomi|film\s+nomi|nomi|nom|name|title|название)\s*[:\-–—]\s*",
+                    re.IGNORECASE)
+
+
+def clean_title(text: str, from_file: bool = False) -> str:
+    """'🎬 Nomi: Avatar (2009)' -> 'Avatar (2009)'; 'boylik_480p (uzmedia.net)' -> 'boylik'."""
+    if from_file:
+        text = re.sub(r"\.\w{2,4}$", "", text)              # .mp4
+        text = text.replace("_", " ")
+    for rx in _JUNK:
+        text = rx.sub(" ", text)
+    if from_file:
+        text = text.replace(".", " ")                       # Avatar.2.2022 -> Avatar 2 2022
+    text = re.sub(r"^[\W_]+", "", text)                      # boshidagi emoji va belgilar
+    text = _LABEL.sub("", text)
+    text = re.sub(r"\(\s*\)|\[\s*\]", " ", text)             # bo'sh qavslar
+    text = re.sub(r"\s{2,}", " ", text).strip(" -–—|•:")
+    return text[:1].upper() + text[1:] if from_file else text
+
 
 def _is_storage(message: Message) -> bool:
     return runtime.config is not None and message.chat.id == runtime.config.storage_channel_id
@@ -51,7 +80,7 @@ def split_caption(m: Message, strip_serial: bool) -> tuple[str, str]:
     if strip_serial:
         plain = SERIAL_TAG.sub("", plain, count=1)
         caption_html = SERIAL_TAG.sub("", caption_html, count=1).strip()
-    title = next((line.strip() for line in plain.splitlines() if line.strip()), "")
+    title = next((t for t in (clean_title(line) for line in plain.splitlines()) if t), "")
     return title[:200], caption_html
 
 
@@ -116,7 +145,7 @@ async def on_storage_post(message: Message, bot: Bot) -> None:
         if ftype not in FILE_TYPES:
             return  # rasm (serial bo'lmasa) kino emas
         title, caption_html = split_caption(message, strip_serial=False)
-        title = title or file_name.rsplit(".", 1)[0] or "Nomsiz kino"
+        title = title or clean_title(file_name, from_file=True) or "Nomsiz kino"
         content = await db.create_content(
             "movie", title, caption_html, file_id, ftype, message.message_id
         )

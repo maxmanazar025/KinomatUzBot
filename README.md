@@ -55,8 +55,18 @@ Linux serverda: `.venv/bin/python -m bot`. 24/7 ishlashi uchun `systemd` yoki `p
 - Bot `file_id` ni saqlaydi, shuning uchun 2 GB gacha bo'lgan kinolar ham yuboriladi.
 - Bot qo'shilishidan **oldin** yuborilgan postlarni bot ko'rmaydi. Ularni qayta yuborish kerak.
 
-## 5. Kredit qoidalari
+## 5. Kirish qoidalari
 
+Bot ikki rejimda ishlaydi. Rejim ⚙️ Sozlamalar → **🔁 Kredit tizimi** tugmasi bilan almashtiriladi.
+
+### Kreditsiz rejim (standart)
+Foydalanuvchi «kredit» so'zini ko'rmaydi, menyuda balans va referal tugmalari bo'lmaydi.
+1. Birinchi kino bepul.
+2. Keyingi har bir kino (yoki butun serial) uchun bot **bitta yangi** homiy kanalga obuna bo'lishni so'raydi.
+3. Barcha homiy kanallarga obuna bo'lib bo'lgan foydalanuvchiga kinolar bepul beriladi, yangi kanal qo'shilguncha.
+4. 🔒 qat'iy va 🔓 oddiy kanallar quyida yozilganidek ishlaydi.
+
+### Kredit rejimi
 Qiymatlarning hammasini ⚙️ Sozlamalardan o'zgartirish mumkin.
 
 | Qoida | Standart |
@@ -88,7 +98,7 @@ Qiymatlarning hammasini ⚙️ Sozlamalardan o'zgartirish mumkin.
 | Bo'lim | Imkoniyatlar |
 |---|---|
 | 📊 Statistika | Foydalanuvchilar (jami, bugun, faol), ko'rishlar, obunalar, referallar, TOP-10 kinolar |
-| 🎬 Kinolar | Ro'yxat, kod bo'yicha topish, ko'rish, nom va izohni o'zgartirish, yashirish, o'chirish, serialning oxirgi qismini o'chirish, **📣 reklama posti** |
+| 🎬 Kinolar | Ro'yxat, kod bo'yicha topish, ko'rish, nom va izohni o'zgartirish, **🔢 kodni o'zgartirish** (eski kod o'chadi), yashirish, o'chirish, serialning oxirgi qismini o'chirish, **📣 reklama posti** |
 | 📢 Homiy kanallar | Qo'shish (havolani avtomatik yaratish bilan), qat'iy yoki oddiy, maqsad 🎯, muddat ⏳, yoqish va o'chirish |
 | ✉️ Xabar yuborish | Har qanday xabar, oldindan ko'rish, oxirida hisobot (yetkazildi, bloklangan) |
 | ⚙️ Sozlamalar | Kredit qiymatlari, har bosqichdagi kanallar soni, reklama kanali |

@@ -64,6 +64,7 @@ async def main():
     runtime.config = Config("1:x", SUPER, STORE, None, ":memory:")
     runtime.bot_username = "test_bot"
     await db.connect(":memory:")
+    await db.set_setting("credit_mode", "1")
     bot = FakeBot("123:abc", default=DefaultBotProperties(parse_mode="HTML"))
     bot.calls = []
     dp = Dispatcher(storage=MemoryStorage())
@@ -156,6 +157,16 @@ async def main():
     await press(USER, "aa:add")
     check(not bot.calls or "ID" not in bot.texts(), "aa:add oddiy adminga ishlamaydi")
 
+    print("6b. 10 xonali ID: topish va kredit berish")
+    BIG = 9876543210
+    await feed(private_msg(BIG, "/start", next(n)))
+    await press(SUPER, "a:usr")
+    await feed(private_msg(SUPER, str(BIG), next(n)))
+    check(f"<code>{BIG}</code>" in bot.texts(), "10 xonali foydalanuvchi topildi", bot)
+    await press(SUPER, f"au:cr:{BIG}")
+    await feed(private_msg(SUPER, "5", next(n)))
+    check((await db.get_user(BIG))["credits"] == 6, "unga +5 kredit berildi", bot)
+
     print("7. Kinolar ro'yxati va kartochka")
     await press(SUPER, "a:cont:0")
     check("Kinolar va seriallar" in bot.texts(), "ro'yxat", bot)
@@ -163,6 +174,21 @@ async def main():
     check("Avatar 2" in bot.texts(), "kartochka", bot)
     await press(SUPER, f"ac:h:{c['id']}")
     check((await db.get_content(c["id"]))["is_hidden"] == 1, "yashirildi")
+
+    print("8. Kodni o'zgartirish (admin panel)")
+    await press(SUPER, f"ac:code:{c['id']}")
+    await feed(private_msg(SUPER, "102", next(n)))
+    check("band" in bot.texts(), "band kod (102 — serial) rad etildi", bot)
+    await feed(private_msg(SUPER, "777", next(n)))
+    check((await db.get_content(c["id"]))["code"] == 777, "kod 101 → 777", bot)
+
+    print("9. Kreditsiz rejim: menyu va matnlar")
+    await press(SUPER, "a:set")
+    await press(SUPER, "as:credit_mode")
+    check(not await db.credit_mode(), "sozlamadan kredit tizimi o'chirildi", bot)
+    await feed(private_msg(4444, "/start", next(n)))
+    labels = [b.text for row in bot.calls[-1].reply_markup.keyboard for b in row]
+    check("💰 Balansim" not in labels and "kredit" not in bot.texts(), "menyuda balans yo'q", bot)
 
     print("\nHammasi o'tdi ✅")
     await db.close()

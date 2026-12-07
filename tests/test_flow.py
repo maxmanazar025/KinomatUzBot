@@ -63,6 +63,7 @@ async def main():
     runtime.config = Config("x", 999, -1, None, ":memory:")
     runtime.bot_username = "test_bot"
     await db.connect(":memory:")
+    await db.set_setting("credit_mode", "1")   # 1–14: to'liq kredit tizimi
     bot = FakeBot()
 
     m1 = await db.create_content("movie", "O'tkan kunlar", "<b>O'tkan kunlar</b>", "f1", "video", 1)
@@ -170,6 +171,68 @@ async def main():
     check(r and r[0]["code"] == 101, "«otkan» -> O'tkan kunlar")
     r = await db.search_contents("O‘TKAN kun")
     check(r and r[0]["code"] == 101, "boshqa apostrof va katta harf")
+
+    print("13. Admin bepul rejimi")
+    await db.upsert_user(999, "Boss", None)
+    before = bot.videos(999)
+    for m in (m1, m2, m3):
+        await access.open_content(bot, 999, m)
+    check(bot.videos(999) == before + 3 and await credits(999) == 1, "admin kreditsiz 3 kino oldi")
+    await db.set_admin_free(999, False)
+    await access.open_content(bot, 999, m1)
+    check(await credits(999) == 0, "rejim o'chsa kredit yechiladi")
+    await access.open_content(bot, 999, m2)
+    check(bot.videos(999) == before + 4, "kredit tugasa oddiy foydalanuvchidek to'xtaydi")
+    await db.set_admin_free(999, True)
+
+    print("14. Nomni tozalash")
+    from bot.handlers.storage import clean_title
+    check(clean_title("boylik mojarosi 480p (uzmedia.net).mp4", from_file=True) == "Boylik mojarosi",
+          "fayl nomidan sayt va sifat olib tashlandi")
+    check(clean_title("Avatar_2_720p_@asilmedia.mkv", from_file=True) == "Avatar 2", "@kanal olib tashlandi")
+    check(clean_title("🎬 Nomi: Boylik mojarosi (2017)") == "Boylik mojarosi (2017)", "«🎬 Nomi:» prefiksi")
+    check(clean_title("O'tkan kunlar") == "O'tkan kunlar", "oddiy nom o'zgarmaydi")
+
+    print("15. Kreditsiz rejim: 1-kino bepul, keyin har kino = 1 yangi kanal")
+    await db.set_setting("credit_mode", "0")
+    ch3 = await db.get_channel_by_chat(CH3)
+    D = 1004
+    await db.upsert_user(D, "Dilshod", None)
+    await access.open_content(bot, D, m1)
+    check(bot.videos(D) == 1, "1-kino bepul")
+    await access.open_content(bot, D, m2)
+    msg = bot.last(D)[2]
+    check("obuna bo'ling" in msg and "kredit" not in msg, "2-kino: obuna so'raldi, «kredit» so'zi yo'q")
+    bot.members.add((CH1, D))
+    status, added, _ = await access.claim_subscription(bot, D)
+    check(status == "ok" and added == 1, "1 kanal = 1 kino")
+    await access.open_content(bot, D, m2)
+    check(bot.videos(D) == 2 and await credits(D) == 0, "2-kino keldi")
+    await access.open_content(bot, D, s1, 1)
+    check("serial" in bot.last(D)[2] and "kredit" not in bot.last(D)[2], "serial ham 1 kanal so'radi")
+    bot.members.add((CH2, D))
+    await access.claim_subscription(bot, D)
+    await access.open_content(bot, D, s1, 1)
+    await access.open_content(bot, D, s1, 2)
+    check(bot.videos(D) == 4 and await credits(D) == 0, "serial ochildi, barcha qismlar")
+    sent_before = len(bot.sent)
+    await access.open_content(bot, D, m3)
+    check(bot.videos(D) == 5, "kanallar tugadi -> keyingi kino bepul")
+    check(not any("kredit" in s[2] for s in bot.sent[sent_before:]), "hech qayerda «kredit» yozilmadi")
+    bot.members.discard((CH1, D))
+    await access.open_content(bot, D, m1)
+    check("chiqib ketgansiz" in bot.last(D)[2] and bot.videos(D) == 5, "qat'iy kanal hali ham ishlaydi")
+    bot.members.add((CH1, D))
+    assert ch3  # o'chgan kanal so'ralmadi (yuqorida bepul berildi)
+
+    print("16. Kodni o'zgartirish")
+    await db.set_content_code(m3["id"], 777)
+    check(await db.get_content_by_code(103) is None, "eski kod 103 endi ishlamaydi")
+    check((await db.get_content_by_code(777))["id"] == m3["id"], "yangi kod 777 ishlaydi")
+    m5 = await db.create_content("movie", "Yangi", "Yangi", "f5", "video", 99)
+    check(m5["code"] == 105, "keyingi avtomatik kod 105 (778 emas)")
+    await db.set_content_code(m5["id"], 103)
+    check((await db.get_content_by_code(103))["id"] == m5["id"], "bo'shagan 103 boshqa kinoga berildi")
 
     print("\nHammasi o'tdi ✅")
     await db.close()

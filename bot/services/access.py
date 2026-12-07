@@ -101,6 +101,8 @@ async def confirm_referral(bot: Bot, user_id: int) -> None:
         return
     reward = await db.get_int("referral_reward")
     credits = await db.add_credits(referrer_id, reward)
+    if not await db.credit_mode():
+        return  # kreditsiz rejimda kredit haqida xabar yuborilmaydi
     user = await db.get_user(user_id)
     name = html.escape((user or {}).get("full_name") or "Do'stingiz")
     try:
@@ -146,7 +148,7 @@ async def serial_card_text(user_id: int, content: dict) -> str:
     extra = f"\n\n📺 Kod: <code>{content['code']}</code> · {len(nums)} ta qism"
     if await db.is_unlocked(user_id, content["id"]):
         extra += texts.SERIAL_CARD_OPEN
-    else:
+    elif await db.credit_mode():
         extra += texts.SERIAL_CARD_PRICE.format(price=await db.get_int("serial_price"))
     extra += texts.SERIAL_CHOOSE if nums else texts.SERIAL_EMPTY
     return _fit(content["caption"] or html.escape(content["title"]), extra, content["title"])
@@ -165,6 +167,26 @@ async def show_serial(bot: Bot, user_id: int, content: dict, page: int = 0) -> N
 # ---------------------------------------------------------------- asosiy oqim
 async def open_content(bot: Bot, user_id: int, content: dict, episode: int | None = None) -> None:
     """Kino yoki serial qismini so'rash: tekshiruvlar, kredit, yetkazish."""
+    if await is_free_admin(user_id):
+        pass  # admin bepul rejimda: kredit va obuna tekshirilmaydi
+    else:
+        if not await _check_and_pay(bot, user_id, content, episode):
+            return
+
+    if content["kind"] == "serial":
+        await deliver_episode(bot, user_id, content, episode or 1)
+    else:
+        await deliver_movie(bot, user_id, content)
+
+
+async def is_free_admin(user_id: int) -> bool:
+    if not (runtime.is_super(user_id) or await db.is_admin(user_id)):
+        return False
+    return await db.admin_free(user_id)
+
+
+async def _check_and_pay(bot: Bot, user_id: int, content: dict, episode: int | None) -> bool:
+    """Qat'iy kanallar va kredit. Kontent berilsa True."""
     async with runtime.user_lock(user_id):
         missing = await strict_missing(bot, user_id)
         if missing:
@@ -175,15 +197,23 @@ async def open_content(bot: Bot, user_id: int, content: dict, episode: int | Non
                 reply_markup=keyboards.channels_kb(
                     missing, f"strict:{content['id']}:{episode or 0}"),
             ))
-            return
+            return False
 
         if not await db.is_unlocked(user_id, content["id"]):
-            key = "serial_price" if content["kind"] == "serial" else "movie_price"
-            price = await db.get_int(key)
+            credit_mode = await db.credit_mode()
+            if credit_mode:
+                key = "serial_price" if content["kind"] == "serial" else "movie_price"
+                price = await db.get_int(key)
+            else:
+                price = 1  # kreditsiz rejim: kino ham, serial ham 1 obuna turadi
             if not await db.spend_and_unlock(user_id, content["id"], price):
-                await prompt_need_credits(bot, user_id, content, episode, price)
-                return
-            if price > 0:
+                if not credit_mode and not await db.available_channels(user_id, 1):
+                    # Kreditsiz rejim: obuna bo'ladigan kanal qolmagan -> bepul
+                    await db.spend_and_unlock(user_id, content["id"], 0)
+                else:
+                    await prompt_need_credits(bot, user_id, content, episode, price)
+                    return False
+            elif credit_mode and price > 0:
                 user = await db.get_user(user_id)
                 await _safe(bot.send_message(
                     user_id, texts.UNLOCKED_SPENT.format(price=price, credits=user["credits"])
@@ -191,11 +221,7 @@ async def open_content(bot: Bot, user_id: int, content: dict, episode: int | Non
             # Kanallar umuman bo'lmasa, referal birinchi ko'rishda tasdiqlanadi
             if await db.count_live_channels() == 0:
                 await confirm_referral(bot, user_id)
-
-    if content["kind"] == "serial":
-        await deliver_episode(bot, user_id, content, episode or 1)
-    else:
-        await deliver_movie(bot, user_id, content)
+    return True
 
 
 async def prompt_need_credits(
@@ -207,10 +233,13 @@ async def prompt_need_credits(
     if channels:
         count = "kanalga" if len(channels) == 1 else f"{len(channels)} ta kanalga"
         what = "serial" if content["kind"] == "serial" else "kino"
-        text = texts.SUBSCRIBE.format(
-            credits=user["credits"], what=what, price=price, count=count,
-            step=await db.get_int("credits_per_step"),
-        )
+        if await db.credit_mode():
+            text = texts.SUBSCRIBE.format(
+                credits=user["credits"], what=what, price=price, count=count,
+                step=await db.get_int("credits_per_step"),
+            )
+        else:
+            text = texts.SUBSCRIBE_FREE.format(what=what, count=count)
         await _safe(bot.send_message(
             user_id, text,
             reply_markup=keyboards.channels_kb(channels, f"sub:{content['id']}:{episode or 0}"),
@@ -248,7 +277,8 @@ async def claim_subscription(bot: Bot, user_id: int) -> tuple[str, int, int]:
         for ch in channels:
             if await db.reward_channel(user_id, ch["id"]):
                 rewarded += 1
-        added = await db.get_int("credits_per_step") if rewarded else 0
+        step = await db.get_int("credits_per_step") if await db.credit_mode() else 1
+        added = step if rewarded else 0
         credits = await db.add_credits(user_id, added)
     if rewarded:
         await confirm_referral(bot, user_id)

@@ -115,6 +115,9 @@ CREATE TABLE IF NOT EXISTS admin_log (
 
 # Admin paneldan o'zgartiriladigan sozlamalar: kalit -> (standart qiymat, tavsif)
 DEFAULT_SETTINGS: dict[str, tuple[str, str]] = {
+    # 0: kredit ko'rinmaydi — 1-kino bepul, keyin har kino uchun 1 ta yangi kanal,
+    #    kanallar tugasa bepul. 1: to'liq kredit tizimi (narxlar, balans, referal).
+    "credit_mode": ("0", "Kredit tizimi"),
     "start_credits": ("1", "Yangi foydalanuvchiga beriladigan kredit"),
     "movie_price": ("1", "Bitta kino narxi (kredit)"),
     "serial_price": ("2", "Butun serial narxi (kredit)"),
@@ -158,6 +161,11 @@ class Database:
             await self.conn.execute(
                 "INSERT OR IGNORE INTO settings(key, value) VALUES (?, ?)", (key, value)
             )
+        # Avtomatik kod hisoblagichi (admin kodni qo'lda o'zgartirsa ham ketma-ketlik buzilmaydi)
+        await self.conn.execute(
+            "INSERT OR IGNORE INTO settings(key, value)"
+            " SELECT 'code_seq', COALESCE(MAX(code), 100) FROM contents"
+        )
 
     async def close(self) -> None:
         if self.conn:
@@ -191,6 +199,9 @@ class Database:
             return int(await self.get_setting(key))
         except ValueError:
             return int(DEFAULT_SETTINGS[key][0] or 0)
+
+    async def credit_mode(self) -> bool:
+        return await self.get_setting("credit_mode") == "1"
 
     async def set_setting(self, key: str, value: str) -> None:
         await self.execute(
@@ -265,8 +276,24 @@ class Database:
 
     # ---------- kontent ----------
     async def next_code(self) -> int:
-        mx = await self.scalar("SELECT MAX(code) FROM contents")
-        return (mx or 100) + 1
+        """Avtomatik kod: oxirgi avtomatik koddan keyingi bo'sh raqam.
+
+        Admin qo'lda katta kod (masalan 777) qo'ysa ham, keyingi avtomatik kodlar
+        o'z ketma-ketligida davom etadi (104, 105...), 778 dan emas.
+        """
+        seq = await self.scalar("SELECT value FROM settings WHERE key = 'code_seq'")
+        if seq is None:
+            seq = await self.scalar("SELECT MAX(code) FROM contents") or 100
+        code = int(seq) + 1
+        while await self.scalar("SELECT 1 FROM contents WHERE code = ?", (code,)):
+            code += 1
+        await self.execute(
+            "INSERT INTO settings(key, value) VALUES ('code_seq', ?)"
+            " ON CONFLICT(key) DO UPDATE SET value = excluded.value", (str(code),))
+        return code
+
+    async def set_content_code(self, content_id: int, code: int) -> None:
+        await self.execute("UPDATE contents SET code = ? WHERE id = ?", (code, content_id))
 
     async def create_content(
         self,
@@ -519,6 +546,14 @@ class Database:
     # ---------- adminlar ----------
     async def is_admin(self, user_id: int) -> bool:
         return bool(await self.scalar("SELECT 1 FROM admins WHERE user_id = ?", (user_id,)))
+
+    async def admin_free(self, user_id: int) -> bool:
+        """Admin uchun kredit tizimi o'chiqmi (standart: ha, bepul)."""
+        val = await self.scalar("SELECT value FROM settings WHERE key = ?", (f"free:{user_id}",))
+        return val != "0"
+
+    async def set_admin_free(self, user_id: int, free: bool) -> None:
+        await self.set_setting(f"free:{user_id}", "1" if free else "0")
 
     async def add_admin(self, user_id: int, added_by: int) -> None:
         await self.execute(

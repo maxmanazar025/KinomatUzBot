@@ -87,6 +87,7 @@ async def card(content_id: int) -> tuple[str, InlineKeyboardMarkup]:
     rows = [
         [btn("👀 Ko'rish", f"ac:prev:{cid}"), btn("📣 Reklama posti", f"ac:promo:{cid}")],
         [btn("✏️ Nomi", f"ac:t:{cid}"), btn("📝 Izoh", f"ac:c:{cid}")],
+        [btn("🔢 Kodni o'zgartirish", f"ac:code:{cid}")],
         [btn("✅ Ko'rsatish" if c["is_hidden"] else "🙈 Yashirish", f"ac:h:{cid}")],
     ]
     if is_serial:
@@ -162,6 +163,47 @@ async def cb_delete(call: CallbackQuery) -> None:
         await db.log_admin(call.from_user.id, f"o'chirdi {c['code']} ({c['title'][:40]})")
     await call.answer("🗑 O'chirildi")
     await show(call, "🗑 O'chirildi.", kb([btn("⬅️ Ro'yxat", "a:cont:0"), BACK_HOME]))
+
+
+# ---------------------------------------------------------------- kod
+@router.callback_query(F.data.startswith("ac:code:"))
+async def cb_code(call: CallbackQuery, state: FSMContext) -> None:
+    cid = int(call.data.split(":")[2])
+    c = await db.get_content(cid)
+    if not c:
+        await call.answer()
+        return
+    await state.set_state(ContentSG.code)
+    await state.update_data(cid=cid)
+    await call.answer()
+    await show(call, f"🔢 Hozirgi kod: <code>{c['code']}</code>\n\n"
+                     "Yangi kodni yuboring (faqat raqam, masalan <code>777</code>).\n"
+                     "⚠️ Eski kod va uning havolasi ishlamay qoladi.", CANCEL_KB)
+
+
+@router.message(ContentSG.code, F.text)
+async def on_code(message: Message, state: FSMContext) -> None:
+    cid = (await state.get_data())["cid"]
+    new = parse_int(message.text)
+    if not new:
+        await message.answer("⚠️ Faqat musbat raqam yuboring (masalan: 777).", reply_markup=CANCEL_KB)
+        return
+    taken = await db.get_content_by_code(new)
+    if taken and taken["id"] != cid:
+        await message.answer(
+            f"⛔ <code>{new}</code> kodi band: <b>{html.escape(taken['title'])}</b>.\n"
+            "Boshqa kod yuboring:", reply_markup=CANCEL_KB)
+        return
+    c = await db.get_content(cid)
+    if not c:
+        await state.clear()
+        await message.answer("😕 Kontent topilmadi.")
+        return
+    await db.set_content_code(cid, new)
+    await db.log_admin(message.from_user.id, f"kodni o'zgartirdi {c['code']} → {new}")
+    await state.clear()
+    text, markup = await card(cid)
+    await message.answer(f"✅ Kod o'zgardi: {c['code']} → <b>{new}</b>\n\n" + text, reply_markup=markup)
 
 
 # ---------------------------------------------------------------- nom va izoh

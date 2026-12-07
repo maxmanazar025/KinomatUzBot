@@ -30,6 +30,7 @@ class ContentSG(StatesGroup):
     find_code = State()
     title = State()
     caption = State()
+    code = State()
 
 
 class PromoSG(StatesGroup):
@@ -80,8 +81,10 @@ CANCEL = btn("❌ Bekor qilish", "a:cancel")
 CANCEL_KB = kb([CANCEL])
 
 
-def home_kb(user_id: int) -> InlineKeyboardMarkup:
+def home_kb(user_id: int, free: bool = True) -> InlineKeyboardMarkup:
+    mode = "🆓 Men uchun kredit: o'chiq" if free else "🎟 Men uchun kredit: yoqilgan"
     rows = [
+        [btn(mode, "a:free")],
         [btn("📊 Statistika", "a:stats"), btn("🎬 Kinolar", "a:cont:0")],
         [btn("📢 Homiy kanallar", "a:ch"), btn("✉️ Xabar yuborish", "a:bc")],
         [btn("⚙️ Sozlamalar", "a:set"), btn("🚫 Foydalanuvchilar", "a:usr")],
@@ -93,9 +96,11 @@ def home_kb(user_id: int) -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(inline_keyboard=rows)
 
 
-def home_text(user_id: int) -> str:
+def home_text(user_id: int, free: bool = True) -> str:
     role = "👑 Bosh admin" if runtime.is_super(user_id) else "🛡 Admin"
-    return f"⚙️ <b>Admin panel</b>\n{role}\n\nBo'limni tanlang:"
+    mode = ("🆓 Siz kinolarni bepul olasiz (kredit va obuna tekshirilmaydi)." if free
+            else "🎟 Siz uchun kredit tizimi yoqilgan (oddiy foydalanuvchidek).")
+    return f"⚙️ <b>Admin panel</b>\n{role}\n{mode}\n\nBo'limni tanlang:"
 
 
 async def show(target: CallbackQuery | Message, text: str, markup=None) -> None:
@@ -112,12 +117,13 @@ async def show(target: CallbackQuery | Message, text: str, markup=None) -> None:
     await target.answer(text, reply_markup=markup)
 
 
-def parse_int(text: str | None, allow_negative: bool = False) -> int | None:
+def parse_int(text: str | None, allow_negative: bool = False, max_digits: int = 9) -> int | None:
+    """Son o'qish. Telegram ID uchun max_digits=15 bering (ID'lar 10+ xonali bo'ladi)."""
     if not text:
         return None
     t = text.strip()
     neg = allow_negative and t.startswith("-")
     digits = t[1:] if neg else t
-    if not digits.isdigit() or len(digits) > 9:
+    if not digits.isascii() or not digits.isdigit() or len(digits) > max_digits:
         return None
     return -int(digits) if neg else int(digits)

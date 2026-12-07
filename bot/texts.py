@@ -83,5 +83,24 @@ SERIAL_EMPTY = "\n\n⏳ Qismlar hali yuklanmagan."
 EPISODE_CAPTION = "📺 <b>{title}</b> — {num}-qism"
 UNLOCKED_SPENT = "🎟 −{price} kredit. Qoldi: <b>{credits}</b>"
 
-TOO_FAST = "⏳ Juda tez! Biroz kuting."
+# ---------- kreditsiz rejim (sozlama credit_mode = 0): kredit so'zi ko'rinmaydi ----------
+WELCOME_FREE = (
+    "🎬 <b>Assalomu alaykum, {name}!</b>\n\n"
+    "Kino kodini yuboring — kinoni darhol olasiz.\n"
+    "Kino nomini yozib qidirishingiz ham mumkin."
+)
+HELP_FREE = (
+    "ℹ️ <b>Bot qanday ishlaydi?</b>\n\n"
+    "1️⃣ Kino kodini yoki nomini yuboring.\n"
+    "2️⃣ Birinchi kino — bepul 🎁\n"
+    "3️⃣ Keyingi kinolar uchun bot homiy kanalga obuna bo'lishni so'raydi.\n"
+    "4️⃣ Bir marta ochilgan kino yoki serial qayta ko'rish uchun bepul."
+)
+SUBSCRIBE_FREE = (
+    "🎬 Bu {what}ni ko'rish uchun quyidagi {count} obuna bo'ling 👇\n\n"
+    "Obuna bo'lgach «✅ Tekshirish» tugmasini bosing."
+)
+SUB_OK_FREE = "✅ Rahmat! Obunangiz tasdiqlandi."
+
+TOO_FAST ="⏳ Juda tez! Biroz kuting."
 BANNED = "🚫 Siz botdan foydalana olmaysiz."
